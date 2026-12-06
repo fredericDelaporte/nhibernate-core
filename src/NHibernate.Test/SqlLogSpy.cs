@@ -7,8 +7,9 @@ namespace NHibernate.Test
 	/// </summary>
 	public class SqlLogSpy : LogSpy
 	{
+		// No change to async.
 		public SqlLogSpy()
 			: base("NHibernate.SQL")
-		{}
+		{ }
 	}
 }
