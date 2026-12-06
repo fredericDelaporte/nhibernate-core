@@ -12,12 +12,13 @@ namespace NHibernate.Test.Any
 
 		protected override string[] Mappings
 		{
-			get { return new string[] {"Any.Person.hbm.xml"}; }
+			get { return new string[] { "Any.Person.hbm.xml" }; }
 		}
 
 		[Test]
 		public void FlushProcessing()
 		{
+			// blah 4.
 			var person = new Person();
 			var address = new Address();
 			//http://opensource.atlassian.com/projects/hibernate/browse/HHH-1663
