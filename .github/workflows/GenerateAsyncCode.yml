@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   generate-async:
     runs-on: ubuntu-latest
@@ -17,7 +21,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
-        ref: ${{ github.event.pull_request.head.ref }}
+        ref: ${{ github.event.pull_request.head.sha }}
         repository: ${{ github.event.pull_request.head.repo.full_name }}
         persist-credentials: false
         # The generator has to build the pull request's own code, this job has no write access to do so.
@@ -29,22 +33,24 @@ jobs:
         global-json-file: global.json
 
     - name: Generate Async code
+      working-directory: ./src
       run: |
-        pushd src
         dotnet tool restore
         dotnet restore ./NHibernate.sln
         dotnet async-generator
-        popd
 
     - name: Check for changes
       id: check_changes
       run: |
-        git add -A
-        if git diff --cached --quiet -- '*.cs'; then
+        patch_dir="${{ runner.temp }}/async-patch"
+        mkdir -p "$patch_dir"
+        git add "*.cs"
+        if git diff --cached --no-renames --exit-code --output="$patch_dir/changes.patch"; then
           echo "has_changes=false" >> $GITHUB_OUTPUT
-        else
+        elif [ $? -eq 1 ]; then
           echo "has_changes=true" >> $GITHUB_OUTPUT
-          git diff --cached -- '*.cs' > changes.patch
+        else
+          exit 1
         fi
 
     - name: Upload patch
@@ -52,7 +58,7 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: async-changes
-        path: changes.patch
+        path: ${{ runner.temp }}/async-patch/changes.patch
         retention-days: 1
 
   commit-changes:
@@ -64,21 +70,39 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+      id: checkout
       with:
         ref: ${{ github.event.pull_request.head.ref }}
         repository: ${{ github.event.pull_request.head.repo.full_name }}
         allow-unsafe-pr-checkout: true
 
+    - name: Check that the branch did not move
+      run: |
+        if [ "${{ steps.checkout.outputs.commit }}" != "${{ github.event.pull_request.head.sha }}" ]; then
+          echo "Branch moved from ${{ github.event.pull_request.head.sha }} to ${{ steps.checkout.outputs.commit }}." >&2
+          exit 1
+        fi
+
     - name: Download patch
       uses: actions/download-artifact@v8
       with:
         name: async-changes
+        path: ${{ runner.temp }}/async-patch
 
     - name: Apply patch
-      run: git apply changes.patch
+      run: |
+        patch="${{ runner.temp }}/async-patch/changes.patch"
+        if git apply --summary "$patch" | grep -E "^ (copy|rename) | 120000 "; then
+          echo "Patch should not copy, rename files, or create links." >&2
+          exit 1
+        fi
+        git apply --include="*.cs" "$patch"
 
     - name: Commit and push
       uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d # v7.2.0
       with:
         commit_message: "Generate async files"
-        file_pattern: "**/*.cs"
+        file_pattern: "*.cs"
+        disable_globbing: true
+        skip_checkout: true
+        skip_fetch: true
